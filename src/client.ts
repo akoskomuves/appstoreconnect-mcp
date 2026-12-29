@@ -1,6 +1,7 @@
 import { TokenProvider } from './auth.js';
 import type { Config } from './config.js';
 import { ASCError } from './errors.js';
+import { rememberUploadUrls } from './safe-io.js';
 import { captureToolError } from './telemetry.js';
 
 const ASC_BASE_URL = 'https://api.appstoreconnect.apple.com';
@@ -64,6 +65,13 @@ export function createASCClient(config: Config): ASCClient {
   // (JSON, text, future binary).
   async function sendWithRetries(path: string, init: RequestInit): Promise<Response> {
     const url = path.startsWith('http') ? path : `${ASC_BASE_URL}${path}`;
+    // Every request carries the bearer token, so it only ever goes to Apple's
+    // API. Absolute URLs are legitimate here (links.next), other hosts are not.
+    if (new URL(url).origin !== ASC_BASE_URL) {
+      throw new Error(
+        `Refused: ${new URL(url).origin} is not the App Store Connect API. Nothing was sent.`,
+      );
+    }
 
     let response = await send(url, init);
 
@@ -111,7 +119,9 @@ export function createASCClient(config: Config): ASCClient {
   async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const response = await sendWithRetries(path, init);
     if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    const body = (await response.json()) as T;
+    rememberUploadUrls(body);
+    return body;
   }
 
   async function requestText(path: string, init: RequestInit = {}): Promise<string> {
