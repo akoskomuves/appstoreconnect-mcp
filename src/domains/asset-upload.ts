@@ -26,6 +26,7 @@ import { open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import { ASCError } from '../errors.js';
+import { assertUploadUrl } from '../safe-io.js';
 import { LocalFilePathSchema } from '../schemas.js';
 
 export interface UploadOperationHeader {
@@ -106,7 +107,7 @@ export async function executeUploadOperation(
     for (const h of op.requestHeaders ?? []) headers.set(h.name, h.value);
     // Force Buffer to ArrayBuffer for fetch's BodyInit typing.
     const body = new Uint8Array(buffer);
-    const res = await fetch(op.url, { method: op.method, headers, body });
+    const res = await fetch(op.url, { method: op.method, headers, body, redirect: 'error' });
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       throw new Error(
@@ -177,8 +178,13 @@ export function registerAssetUpload(server: McpServer): void {
       description:
         "RAW step 2 of the three-step upload flow (App Asset Library images/videos, and the legacy screenshots / previews). Apple's reserve response returns uploadOperations[] — one per chunk, each with method (always PUT), url (Apple's pre-signed storage URL), length, offset, and requestHeaders. This tool executes ONE operation: reads localFilePath at [offset, offset+length), PUTs the bytes to url with all requestHeaders, and returns the HTTP status. Apple's storage URLs are pre-signed — no ASC bearer auth is applied. Tilde paths (~/...) are expanded.",
       inputSchema: z.object({
-        method: z.string().default('PUT'),
-        url: z.string().url(),
+        method: z.literal('PUT').default('PUT'),
+        url: z
+          .string()
+          .url()
+          .describe(
+            'The uploadOperation url verbatim. Only urls App Store Connect returned to this server are accepted.',
+          ),
         requestHeaders: z.array(z.object({ name: z.string(), value: z.string() })).default([]),
         localFilePath: LocalFilePathSchema,
         offset: z.number().int().min(0),
@@ -188,6 +194,7 @@ export function registerAssetUpload(server: McpServer): void {
     async ({ method, url, requestHeaders, localFilePath, offset, length }) => {
       const resolvedPath = expandHomePath(localFilePath);
       try {
+        assertUploadUrl(url);
         const status = await executeUploadOperation(
           { method, url, offset, length, requestHeaders },
           resolvedPath,

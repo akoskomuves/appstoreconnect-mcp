@@ -1,9 +1,9 @@
-import { writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { ASCClient } from '../client.js';
 import { ASCError } from '../errors.js';
+import { resolveReportPath, writeReport } from '../safe-io.js';
 import {
   FinanceRegionCodeSchema,
   ReportFrequencySchema,
@@ -178,7 +178,9 @@ export function registerSalesReports(server: McpServer, client: ASCClient): void
         saveTo: z
           .string()
           .optional()
-          .describe('Absolute file path — write the full decoded TSV there instead of inlining.'),
+          .describe(
+            'Absolute file path — write the full decoded TSV there instead of inlining. Must be a new .csv, .tsv or .txt file; existing files are never overwritten.',
+          ),
       }),
     },
     async (input) => {
@@ -202,6 +204,7 @@ export function registerSalesReports(server: McpServer, client: ASCClient): void
         return client.requestBinary(`/v1/salesReports?${q.toString()}`);
       };
       try {
+        const savePath = input.saveTo ? resolveReportPath(input.saveTo) : undefined;
         let payload: Buffer;
         let versionNote =
           effectiveReportDate !== undefined && input.reportDate === undefined
@@ -218,14 +221,14 @@ export function registerSalesReports(server: McpServer, client: ASCClient): void
           versionNote += `(Apple requires filter[version] for ${input.reportType} — auto-retried with version ${required})\n\n`;
         }
         const tsv = decodeReportPayload(payload);
-        if (input.saveTo) {
-          writeFileSync(input.saveTo, tsv);
+        if (savePath) {
+          writeReport(savePath, tsv);
           const rows = tsv.split('\n').filter((l) => l.length > 0).length;
           return {
             content: [
               {
                 type: 'text',
-                text: `${versionNote}Saved ${rows} lines (${tsv.length} bytes decoded) to ${input.saveTo}.\n\n${digestTsvReport(tsv, 5)}`,
+                text: `${versionNote}Saved ${rows} lines (${tsv.length} bytes decoded) to ${savePath}.\n\n${digestTsvReport(tsv, 5)}`,
               },
             ],
           };
@@ -259,7 +262,12 @@ export function registerSalesReports(server: McpServer, client: ASCClient): void
           ),
         maxRows: z.number().int().positive().max(500).default(50),
         raw: z.boolean().default(false),
-        saveTo: z.string().optional(),
+        saveTo: z
+          .string()
+          .optional()
+          .describe(
+            'Absolute file path for the full TSV. Must be a new .csv, .tsv or .txt file; existing files are never overwritten.',
+          ),
       }),
     },
     async (input) => {
@@ -274,16 +282,17 @@ export function registerSalesReports(server: McpServer, client: ASCClient): void
         reportDate: input.reportDate,
       });
       try {
+        const savePath = input.saveTo ? resolveReportPath(input.saveTo) : undefined;
         const payload = await client.requestBinary(`/v1/financeReports?${q.toString()}`);
         const tsv = decodeReportPayload(payload);
-        if (input.saveTo) {
-          writeFileSync(input.saveTo, tsv);
+        if (savePath) {
+          writeReport(savePath, tsv);
           const rows = tsv.split('\n').filter((l) => l.length > 0).length;
           return {
             content: [
               {
                 type: 'text',
-                text: `Saved ${rows} lines (${tsv.length} bytes decoded) to ${input.saveTo}.\n\n${digestTsvReport(tsv, 5)}`,
+                text: `Saved ${rows} lines (${tsv.length} bytes decoded) to ${savePath}.\n\n${digestTsvReport(tsv, 5)}`,
               },
             ],
           };

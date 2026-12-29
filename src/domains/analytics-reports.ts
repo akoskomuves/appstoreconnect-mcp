@@ -1,4 +1,3 @@
-import { writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -11,6 +10,7 @@ import {
 } from '../digest.js';
 import { ASCError } from '../errors.js';
 import { paginate } from '../jsonapi.js';
+import { assertSegmentUrl, resolveReportPath, writeReport } from '../safe-io.js';
 import {
   AnalyticsAccessTypeSchema,
   AnalyticsGranularitySchema,
@@ -300,15 +300,19 @@ export function registerAnalyticsReports(server: McpServer, client: ASCClient): 
         saveTo: z
           .string()
           .optional()
-          .describe('Absolute file path — write the full decoded CSV there instead of inlining.'),
+          .describe(
+            'Absolute file path — write the full decoded CSV there instead of inlining. Must be a new .csv, .tsv or .txt file; existing files are never overwritten.',
+          ),
       }),
     },
     async ({ url, maxRows, raw, saveTo }) => {
       try {
+        assertSegmentUrl(url);
+        const savePath = saveTo ? resolveReportPath(saveTo) : undefined;
         // Pre-signed URL: plain fetch, NO Authorization header — sending the
         // ASC bearer to a non-Apple-API host would leak it and Apple's signed
         // S3-style URLs reject extra auth anyway.
-        const response = await fetch(url);
+        const response = await fetch(url, { redirect: 'error' });
         if (!response.ok) {
           return {
             content: [
@@ -322,14 +326,14 @@ export function registerAnalyticsReports(server: McpServer, client: ASCClient): 
         }
         const payload = Buffer.from(await response.arrayBuffer());
         const csv = decodeSegmentPayload(payload);
-        if (saveTo) {
-          writeFileSync(saveTo, csv);
+        if (savePath) {
+          writeReport(savePath, csv);
           const rows = csv.split('\n').filter((l) => l.length > 0).length;
           return {
             content: [
               {
                 type: 'text',
-                text: `Saved ${rows} lines (${csv.length} bytes decoded) to ${saveTo}.\n\n${digestCsvPreview(csv, 5)}`,
+                text: `Saved ${rows} lines (${csv.length} bytes decoded) to ${savePath}.\n\n${digestCsvPreview(csv, 5)}`,
               },
             ],
           };

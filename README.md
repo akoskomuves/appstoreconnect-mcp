@@ -89,6 +89,7 @@ Only used by `asc_get_sales_report` / `asc_get_finance_report`. Your vendor numb
 | Variable | What |
 | --- | --- |
 | `ASC_VENDOR_NUMBER` | Default vendor number for sales/finance report downloads |
+| `ASC_ALLOWED_STORAGE_HOSTS` | Extra storage hosts (exact names, comma-separated) that `asc_download_analytics_report_segment` may download from. Only needed if Apple moves its storage; other hosts are refused |
 
 Without it the two report tools still work — they just need `vendorNumber` passed per call (and their error message tells you where to find it). Note: downloading sales/finance reports requires an API key with the **Admin**, **Finance**, or **Sales** role.
 
